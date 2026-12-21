@@ -42,7 +42,7 @@
 				(xhr) =>
 				{
 					Grocy.FrontendHelpers.EndUiBusy("product-form");
-					Grocy.FrontendHelpers.ShowGenericError('Error while saving, probably this item already exists', xhr.response);
+					Grocy.FrontendHelpers.ShowGenericError('A backend (API) error occured (this item likely already exists)', xhr.response);
 				}
 			);
 		}
@@ -107,7 +107,7 @@ $('.save-product-button').on('click', function (e)
 			(xhr) =>
 			{
 				Grocy.FrontendHelpers.EndUiBusy("product-form");
-				Grocy.FrontendHelpers.ShowGenericError('Error while saving, probably this item already exists', xhr.response);
+				Grocy.FrontendHelpers.ShowGenericError('A backend (API) error occured (this item likely already exists)', xhr.response);
 			});
 		return;
 	}
@@ -124,7 +124,7 @@ $('.save-product-button').on('click', function (e)
 			function (xhr)
 			{
 				Grocy.FrontendHelpers.EndUiBusy("product-form");
-				Grocy.FrontendHelpers.ShowGenericError('Error while saving, probably this item already exists', xhr.response);
+				Grocy.FrontendHelpers.ShowGenericError('A backend (API) error occured (this item likely already exists)', xhr.response);
 			}
 		);
 	}
@@ -134,7 +134,7 @@ $('.save-product-button').on('click', function (e)
 		function (xhr)
 		{
 			Grocy.FrontendHelpers.EndUiBusy("product-form");
-			Grocy.FrontendHelpers.ShowGenericError('Error while saving, probably this item already exists', xhr.response);
+			Grocy.FrontendHelpers.ShowGenericError('A backend (API) error occured (this item likely already exists)', xhr.response);
 		}
 	);
 });
@@ -392,7 +392,7 @@ $(window).on("message", function (e)
 	}
 });
 
-if (Grocy.EditMode === 'create')
+if (Grocy.EditMode === "create" || GetUriParam("flow") == "InplaceNewProductByExternalBarcodeLookupPlugin")
 {
 	if (Grocy.UserSettings.product_presets_location_id.toString() !== '-1')
 	{
@@ -422,6 +422,14 @@ if (Grocy.EditMode === 'create')
 	if (Grocy.FeatureFlags.GROCY_FEATURE_FLAG_LABEL_PRINTER)
 	{
 		$("#default_stock_label_type").val(Grocy.UserSettings.product_presets_default_stock_label_type);
+	}
+
+	if (Grocy.FeatureFlags.GROCY_FEATURE_FLAG_STOCK_BEST_BEFORE_DATE_TRACKING)
+	{
+		if (Grocy.UserSettings.product_presets_default_due_type == 2)
+		{
+			$("#due-type-expiration").click();
+		}
 	}
 }
 

@@ -41,7 +41,7 @@
 				function (xhr)
 				{
 					Grocy.FrontendHelpers.EndUiBusy("choretracking-form");
-					console.error(xhr);
+					Grocy.FrontendHelpers.ShowGenericError('A backend (API) error occured (this item likely already exists)', xhr.response);
 				}
 			);
 		},
