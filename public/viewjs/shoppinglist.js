@@ -386,6 +386,24 @@ function OnListItemRemoved()
 }
 OnListItemRemoved();
 
+$(document).on("click", "#copy-shopping-list-button", function (e)
+{
+	e.preventDefault();
+
+	var objectId = $(e.currentTarget).attr("data-list-id");
+
+	Grocy.Api.Post("stock/shoppinglist/copy", { "list_id": objectId },
+		function (result)
+		{
+			window.location.href = U("/shoppinglist?list=" + result.created_object_id.toString());
+		},
+		function (xhr)
+		{
+			Grocy.FrontendHelpers.ShowGenericError('A backend (API) error occured (this item likely already exists)', xhr.response);
+		}
+	);
+});
+
 $(document).on("click", "#print-shopping-list-button", function (e)
 {
 	var checkedPrintShowHeader = "";

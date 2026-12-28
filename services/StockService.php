@@ -90,7 +90,7 @@ class StockService extends BaseService
 			throw new \Exception('Shopping list does not exist');
 		}
 
-		$expiredProducts = $this->GetExpiredProducts();
+		$expiredProducts = $this->GetDueProducts(1, false, 2);
 		foreach ($expiredProducts as $expiredProduct)
 		{
 			$product = $this->DB->products()->where('id', $expiredProduct->product_id)->fetch();
@@ -345,6 +345,47 @@ class StockService extends BaseService
 		}
 	}
 
+	public function CopyShoppingList(int $listId)
+	{
+		if (!$this->ShoppingListExists($listId))
+		{
+			throw new \Exception('Shopping list does not exist');
+		}
+
+		$newName = LocalizationService::GetInstance()->__t('Copy of %s', $this->DB->shopping_lists($listId)->name);
+
+		DatabaseService::GetInstance()->ExecuteDbStatement(
+			'INSERT INTO shopping_lists
+				(name, description)
+			SELECT :new_name, description
+			FROM shopping_lists
+			WHERE id = :list_id',
+			['list_id' => $listId, 'new_name' => $newName]
+		);
+		$lastInsertId = $this->DB->lastInsertId();
+
+		DatabaseService::GetInstance()->ExecuteDbStatement(
+			'INSERT INTO shopping_list
+				(shopping_list_id, product_id, note, amount, done, qu_id)
+			SELECT :new_list_id, product_id, note, amount, done, qu_id
+			FROM shopping_list
+			WHERE shopping_list_id = :old_list_id',
+			['old_list_id' => $listId, 'new_list_id' => $lastInsertId]
+		);
+
+		DatabaseService::GetInstance()->ExecuteDbStatement(
+			'INSERT INTO userfield_values
+				(field_id, object_id, value)
+			SELECT id, :last_insert_id, value
+			FROM userfield_values_resolved
+			WHERE entity = \'products\'
+				AND object_id = :product_id',
+			['product_id' => $productId, 'last_insert_id' => $lastInsertId]
+		);
+
+		return $lastInsertId;
+	}
+
 	public function ClearShoppingList($listId = 1, $doneOnly = false)
 	{
 		if (!$this->ShoppingListExists($listId))
@@ -400,26 +441,24 @@ class StockService extends BaseService
 
 		if ($transactionType === self::TRANSACTION_TYPE_CONSUME || $transactionType === self::TRANSACTION_TYPE_INVENTORY_CORRECTION)
 		{
-			if ($locationId === null)
-			{
-				// Consume from any location
-				$potentialStockEntries = $this->GetProductStockEntries($productId, false, $allowSubproductSubstitution);
-			}
-			else
-			{
-				// Consume only from the supplied location
-				$potentialStockEntries = $this->GetProductStockEntriesForLocation($productId, $locationId, false, $allowSubproductSubstitution);
-			}
+			$potentialStockEntries = $this->GetProductStockEntries($productId, $locationId, false, $allowSubproductSubstitution);
 
 			if ($specificStockEntryId !== 'default')
 			{
 				$potentialStockEntries = FindAllObjectsInArrayByPropertyValue($potentialStockEntries, 'stock_id', $specificStockEntryId);
 			}
 
-			$productStockAmount = $productDetails->stock_amount_aggregated;
-			if (round($amount, 2) > round($productStockAmount, 2))
+			if ($locationId === null)
 			{
-				throw new \Exception('Amount to be consumed cannot be > current stock amount (if supplied, at the desired location)');
+				$productStockAmountTotal = $this->DB->stock()->where('product_id = :1', $productId)->sum('amount');
+			}
+			else
+			{
+				$productStockAmountTotal = $this->DB->stock()->where('product_id = :1 AND location_id = :2', $productId, $locationId)->sum('amount');
+			}
+			if ($amount > $productStockAmountTotal)
+			{
+				throw new \Exception('Amount to be consumed cannot be > current unopened stock amount (if supplied, at the desired location)');
 			}
 
 			if ($transactionId === null)
@@ -724,21 +763,22 @@ class StockService extends BaseService
 		return DatabaseService::GetInstance()->ExecuteDbQuery($sql)->fetchAll(\PDO::FETCH_OBJ);
 	}
 
-	public function GetDueProducts(int $days = 5, bool $excludeOverdue = false)
+	public function GetDueProducts(int $days = 5, bool $excludeOverdue = false, int $dueType = -1)
 	{
+		$andWhereDueType = '';
+		if ($dueType != -1)
+		{
+			$andWhereDueType = "AND due_type = $dueType";
+		}
+
 		if ($excludeOverdue)
 		{
-			return $this->GetCurrentStock("WHERE best_before_date <= date('now', '$days days') AND best_before_date >= date()");
+			return $this->GetCurrentStock("WHERE best_before_date <= date('now', '$days days') AND best_before_date >= date() $andWhereDueType");
 		}
 		else
 		{
-			return $this->GetCurrentStock("WHERE best_before_date <= date('now', '$days days')");
+			return $this->GetCurrentStock("WHERE best_before_date <= date('now', '$days days') $andWhereDueType");
 		}
-	}
-
-	public function GetExpiredProducts()
-	{
-		return $this->GetCurrentStock('WHERE best_before_date < date() AND due_type = 2');
 	}
 
 	public function GetMissingProducts()
@@ -865,7 +905,7 @@ class StockService extends BaseService
 		return $returnData;
 	}
 
-	public function GetProductStockEntries(int $productId, $excludeOpened = false, $allowSubproductSubstitution = false)
+	public function GetProductStockEntries(int $productId, $locationId = null, $excludeOpened = false, $allowSubproductSubstitution = false)
 	{
 		$sqlWhereProductId = 'product_id = ' . $productId;
 		if ($allowSubproductSubstitution)
@@ -879,7 +919,13 @@ class StockService extends BaseService
 			$sqlWhereAndOpen = 'AND open = 0';
 		}
 
-		return $this->DB->stock_next_use()->where($sqlWhereProductId . ' ' . $sqlWhereAndOpen);
+		$sqlWhereAndLocationId = '';
+		if ($locationId !== null)
+		{
+			$sqlWhereAndLocationId = 'AND location_id = ' . $locationId;
+		}
+
+		return $this->DB->stock_next_use()->where($sqlWhereProductId . ' ' . $sqlWhereAndOpen . ' ' . $sqlWhereAndLocationId);
 	}
 
 	public function GetLocationStockEntries($locationId)
@@ -890,12 +936,6 @@ class StockService extends BaseService
 		}
 
 		return $this->DB->stock()->where('location_id', $locationId);
-	}
-
-	public function GetProductStockEntriesForLocation($productId, $locationId, $excludeOpened = false, $allowSubproductSubstitution = false)
-	{
-		$stockEntries = $this->GetProductStockEntries($productId, $excludeOpened, $allowSubproductSubstitution);
-		return FindAllObjectsInArrayByPropertyValue($stockEntries, 'location_id', $locationId);
 	}
 
 	public function GetProductStockLocations(int $productId, $allowSubproductSubstitution = false)
@@ -978,7 +1018,7 @@ class StockService extends BaseService
 		return null;
 	}
 
-	public function OpenProduct(int $productId, float $amount, $specificStockEntryId = 'default', &$transactionId = null, $allowSubproductSubstitution = false)
+	public function OpenProduct(int $productId, float $amount, $locationId = null, $specificStockEntryId = 'default', &$transactionId = null, $allowSubproductSubstitution = false)
 	{
 		if (!$this->ProductExists($productId))
 		{
@@ -993,17 +1033,24 @@ class StockService extends BaseService
 		}
 
 		$productDetails = (object)$this->GetProductDetails($productId);
-		$productStockAmountUnopened = $productDetails->stock_amount_aggregated - $productDetails->stock_amount_opened_aggregated;
-		$potentialStockEntries = $this->GetProductStockEntries($productId, true, $allowSubproductSubstitution);
+		$potentialStockEntries = $this->GetProductStockEntries($productId, $locationId, true, $allowSubproductSubstitution);
 
 		if ($product->enable_tare_weight_handling == 1)
 		{
 			throw new \Exception('Opening tare weight handling enabled products is not supported');
 		}
 
+		if ($locationId === null)
+		{
+			$productStockAmountUnopened = $this->DB->stock()->where('product_id = :1 AND open = 0', $productId)->sum('amount');
+		}
+		else
+		{
+			$productStockAmountUnopened = $this->DB->stock()->where('product_id = :1 AND open = 0 AND location_id = :2', $productId, $locationId)->sum('amount');
+		}
 		if ($amount > $productStockAmountUnopened)
 		{
-			throw new \Exception('Amount to be opened cannot be > current unopened stock amount');
+			throw new \Exception('Amount to be opened cannot be > current unopened stock amount (if supplied, at the desired location)');
 		}
 
 		if ($specificStockEntryId !== 'default')
@@ -1290,16 +1337,10 @@ class StockService extends BaseService
 		{
 			// Hard fail for now, as we not yet support transferring tare weight enabled products
 			throw new \Exception('Transferring tare weight enabled products is not yet possible');
-			if ($amount < $productDetails->product->tare_weight)
-			{
-				throw new \Exception('The amount cannot be lower than the defined tare weight');
-			}
-
-			$amount = abs($amount - $productDetails->stock_amount - $productDetails->product->tare_weight);
 		}
 
 		$productStockAmountAtFromLocation = $this->DB->stock()->where('product_id = :1 AND location_id = :2', $productId, $locationIdFrom)->sum('amount');
-		$potentialStockEntriesAtFromLocation = $this->GetProductStockEntriesForLocation($productId, $locationIdFrom);
+		$potentialStockEntriesAtFromLocation = $this->GetProductStockEntries($productId, $locationIdFrom);
 
 		if ($amount > $productStockAmountAtFromLocation)
 		{
@@ -1712,15 +1753,42 @@ class StockService extends BaseService
 				$factor = $conversion->factor;
 			}
 
-			DatabaseService::GetInstance()->ExecuteDbStatement('UPDATE stock SET product_id = ' . $productIdToKeep . ', amount = amount * ' . $factor . ' WHERE product_id = ' . $productIdToRemove);
-			DatabaseService::GetInstance()->ExecuteDbStatement('UPDATE stock_log SET product_id = ' . $productIdToKeep . ', amount = amount * ' . $factor . ' WHERE product_id = ' . $productIdToRemove);
-			DatabaseService::GetInstance()->ExecuteDbStatement('UPDATE product_barcodes SET product_id = ' . $productIdToKeep . ' WHERE product_id = ' . $productIdToRemove);
-			DatabaseService::GetInstance()->ExecuteDbStatement('UPDATE quantity_unit_conversions SET product_id = ' . $productIdToKeep . ' WHERE product_id = ' . $productIdToRemove);
-			DatabaseService::GetInstance()->ExecuteDbStatement('UPDATE recipes_pos SET product_id = ' . $productIdToKeep . ', amount = amount * ' . $factor . ' WHERE product_id = ' . $productIdToRemove);
-			DatabaseService::GetInstance()->ExecuteDbStatement('UPDATE recipes SET product_id = ' . $productIdToKeep . ' WHERE product_id = ' . $productIdToRemove);
-			DatabaseService::GetInstance()->ExecuteDbStatement('UPDATE meal_plan SET product_id = ' . $productIdToKeep . ', product_amount = product_amount * ' . $factor . ' WHERE product_id = ' . $productIdToRemove);
-			DatabaseService::GetInstance()->ExecuteDbStatement('UPDATE shopping_list SET product_id = ' . $productIdToKeep . ', amount = amount * ' . $factor . ' WHERE product_id = ' . $productIdToRemove);
-			DatabaseService::GetInstance()->ExecuteDbStatement('DELETE FROM products WHERE id = ' . $productIdToRemove);
+			DatabaseService::GetInstance()->ExecuteDbStatement(
+				'UPDATE stock SET product_id = :product_id_to_keep, amount = amount * :factor WHERE product_id = :product_id_to_remove',
+				['product_id_to_keep' => $productIdToKeep, 'product_id_to_remove' => $productIdToRemove, 'factor' => $factor]
+			);
+			DatabaseService::GetInstance()->ExecuteDbStatement(
+				'UPDATE stock_log SET product_id = :product_id_to_keep, amount = amount * :factor WHERE product_id = :product_id_to_remove',
+				['product_id_to_keep' => $productIdToKeep, 'product_id_to_remove' => $productIdToRemove, 'factor' => $factor]
+			);
+			DatabaseService::GetInstance()->ExecuteDbStatement(
+				'UPDATE product_barcodes SET product_id = :product_id_to_keep WHERE product_id = :product_id_to_remove',
+				['product_id_to_keep' => $productIdToKeep, 'product_id_to_remove' => $productIdToRemove]
+			);
+			DatabaseService::GetInstance()->ExecuteDbStatement(
+				'UPDATE quantity_unit_conversions SET product_id = :product_id_to_keep WHERE product_id = :product_id_to_remove',
+				['product_id_to_keep' => $productIdToKeep, 'product_id_to_remove' => $productIdToRemove]
+			);
+			DatabaseService::GetInstance()->ExecuteDbStatement(
+				'UPDATE recipes_pos SET product_id = :product_id_to_keep, amount = amount * :factor WHERE product_id = :product_id_to_remove',
+				['product_id_to_keep' => $productIdToKeep, 'product_id_to_remove' => $productIdToRemove, 'factor' => $factor]
+			);
+			DatabaseService::GetInstance()->ExecuteDbStatement(
+				'UPDATE recipes SET product_id = :product_id_to_keep WHERE product_id = :product_id_to_remove',
+				['product_id_to_keep' => $productIdToKeep, 'product_id_to_remove' => $productIdToRemove]
+			);
+			DatabaseService::GetInstance()->ExecuteDbStatement(
+				'UPDATE meal_plan SET product_id = :product_id_to_keep, product_amount = product_amount * :factor WHERE product_id = :product_id_to_remove',
+				['product_id_to_keep' => $productIdToKeep, 'product_id_to_remove' => $productIdToRemove, 'factor' => $factor]
+			);
+			DatabaseService::GetInstance()->ExecuteDbStatement(
+				'UPDATE shopping_list SET product_id = :product_id_to_keep, amount = amount * :factor WHERE product_id = :product_id_to_remove',
+				['product_id_to_keep' => $productIdToKeep, 'product_id_to_remove' => $productIdToRemove, 'factor' => $factor]
+			);
+			DatabaseService::GetInstance()->ExecuteDbStatement(
+				'DELETE FROM products WHERE id = :product_id_to_remove',
+				['product_id_to_remove' => $productIdToRemove]
+			);
 		}
 		catch (\Exception $ex)
 		{
@@ -1759,6 +1827,13 @@ class StockService extends BaseService
 		);
 		$lastInsertId = $this->DB->lastInsertId();
 
+		// First delete maybe auto created (by triggers on "products") product specific QU conversions
+		DatabaseService::GetInstance()->ExecuteDbStatement(
+			'DELETE FROM quantity_unit_conversions WHERE product_id = :last_insert_id',
+			['last_insert_id' => $lastInsertId]
+		);
+
+		// Copy product specific QU conversions
 		DatabaseService::GetInstance()->ExecuteDbStatement(
 			'INSERT INTO quantity_unit_conversions
 				(product_id, from_qu_id, to_qu_id, factor)
@@ -1772,6 +1847,17 @@ class StockService extends BaseService
 						AND MIN(q2.from_qu_id, q2.to_qu_id) = MIN(q.from_qu_id, q.to_qu_id)
 						AND MAX(q2.from_qu_id, q2.to_qu_id) = MAX(q.from_qu_id, q.to_qu_id)
 					)', // The corresponding inverse conversion is automatically created by a trigger
+			['product_id' => $productId, 'last_insert_id' => $lastInsertId]
+		);
+
+		// Copy Userfield values
+		DatabaseService::GetInstance()->ExecuteDbStatement(
+			'INSERT INTO userfield_values
+				(field_id, object_id, value)
+			SELECT id, :last_insert_id, value
+			FROM userfield_values_resolved
+			WHERE entity = \'products\'
+				AND object_id = :product_id',
 			['product_id' => $productId, 'last_insert_id' => $lastInsertId]
 		);
 

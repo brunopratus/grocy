@@ -225,6 +225,33 @@ class StockApiController extends BaseApiController
 		}
 	}
 
+	public function CopyShoppingList(Request $request, Response $response, array $args)
+	{
+		User::CheckPermission($request, User::PERMISSION_SHOPPINGLIST_ITEMS_ADD);
+
+		try
+		{
+			$requestBody = $this->GetParsedAndFilteredRequestBody($request);
+
+			if (array_key_exists('list_id', $requestBody) && !empty($requestBody['list_id']) && is_numeric($requestBody['list_id']))
+			{
+				$listId = $requestBody['list_id'];
+			}
+			else
+			{
+				throw new \Exception('No valid list_id was supplied');
+			}
+
+			return $this->ApiResponse($response, [
+				'created_object_id' => StockService::GetInstance()->CopyShoppingList($listId)
+			]);
+		}
+		catch (\Exception $ex)
+		{
+			return $this->GenericErrorResponse($response, $ex->getMessage());
+		}
+	}
+
 	public function ClearShoppingList(Request $request, Response $response, array $args)
 	{
 		User::CheckPermission($request, User::PERMISSION_SHOPPINGLIST_ITEMS_DELETE);
@@ -364,9 +391,9 @@ class StockApiController extends BaseApiController
 			$nextXDays = $request->getQueryParams()['due_soon_days'];
 		}
 
-		$dueProducts = StockService::GetInstance()->GetDueProducts($nextXDays, true);
-		$overdueProducts = StockService::GetInstance()->GetDueProducts(-1);
-		$expiredProducts = StockService::GetInstance()->GetExpiredProducts();
+		$dueProducts = StockService::GetInstance()->GetDueProducts($nextXDays, true, 1);
+		$overdueProducts = StockService::GetInstance()->GetDueProducts(-1, false, 1);
+		$expiredProducts = StockService::GetInstance()->GetDueProducts(-1, false, 2);
 		$missingProducts = StockService::GetInstance()->GetMissingProducts();
 		return $this->ApiResponse($response, [
 			'due_products' => $dueProducts,
@@ -555,6 +582,12 @@ class StockApiController extends BaseApiController
 				throw new \Exception('An amount is required');
 			}
 
+			$locationId = null;
+			if (array_key_exists('location_id', $requestBody) && !empty($requestBody['location_id']) && is_numeric($requestBody['location_id']))
+			{
+				$locationId = $requestBody['location_id'];
+			}
+
 			$specificStockEntryId = 'default';
 			if (array_key_exists('stock_entry_id', $requestBody) && !empty($requestBody['stock_entry_id']))
 			{
@@ -568,7 +601,7 @@ class StockApiController extends BaseApiController
 			}
 
 			$transactionId = null;
-			$transactionId = StockService::GetInstance()->OpenProduct($args['productId'], $requestBody['amount'], $specificStockEntryId, $transactionId, $allowSubproductSubstitution);
+			$transactionId = StockService::GetInstance()->OpenProduct($args['productId'], $requestBody['amount'], $locationId, $specificStockEntryId, $transactionId, $allowSubproductSubstitution);
 			$args['transactionId'] = $transactionId;
 			return $this->StockTransactions($request, $response, $args);
 		}
@@ -648,7 +681,7 @@ class StockApiController extends BaseApiController
 			$allowSubproductSubstitution = true;
 		}
 
-		return $this->FilteredApiResponse($response, StockService::GetInstance()->GetProductStockEntries($args['productId'], false, $allowSubproductSubstitution), $request->getQueryParams());
+		return $this->FilteredApiResponse($response, StockService::GetInstance()->GetProductStockEntries($args['productId'], null, false, $allowSubproductSubstitution), $request->getQueryParams());
 	}
 
 	public function LocationStockEntries(Request $request, Response $response, array $args)

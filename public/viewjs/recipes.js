@@ -129,7 +129,7 @@ $("#status-filter").on("change", function ()
 	}
 });
 
-$(".recipe-delete").on('click', function (e)
+$(".recipe-delete-button").on('click', function (e)
 {
 	e.preventDefault();
 
@@ -181,7 +181,7 @@ $(".recipe-copy").on('click', function (e)
 		},
 		function (xhr)
 		{
-			Grocy.FrontendHelpers.ShowGenericError('Error while saving, probably this item already exists', xhr.response);
+			Grocy.FrontendHelpers.ShowGenericError('A backend (API) error occured (this item likely already exists)', xhr.response);
 		}
 	);
 });
@@ -316,6 +316,12 @@ recipesTables.on('select', function (e, dt, type, indexes)
 $(".recipe-gallery-item").on("click", function (e)
 {
 	e.preventDefault();
+
+	// Clicked on a gallery view item button
+	if ($(e.target).hasClass("btn") || $(e.target).hasClass("fa-solid"))
+	{
+		return;
+	}
 
 	var selectedRecipeId = $(this).data("recipe-id");
 
@@ -481,7 +487,7 @@ $('#save-add-to-mealplan-button').on('click', function (e)
 		},
 		function (xhr)
 		{
-			Grocy.FrontendHelpers.ShowGenericError('Error while saving, probably this item already exists', xhr.response);
+			Grocy.FrontendHelpers.ShowGenericError('A backend (API) error occured (this item likely already exists)', xhr.response);
 		}
 	);
 });

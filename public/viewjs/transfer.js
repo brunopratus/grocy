@@ -54,7 +54,7 @@
 							function (xhr)
 							{
 								Grocy.FrontendHelpers.EndUiBusy("transfer-form");
-								Grocy.FrontendHelpers.ShowGenericError('Error while saving, probably this item already exists', xhr.response);
+								Grocy.FrontendHelpers.ShowGenericError('A backend (API) error occured (this item likely already exists)', xhr.response);
 							}
 						);
 					}
@@ -473,6 +473,7 @@ $("#use_specific_stock_entry").on("change", function ()
 		$("#location_id_from").trigger('change');
 	}
 
+	$("#location_id_from").trigger("change");
 	Grocy.FrontendHelpers.ValidateForm("transfer-form");
 });
 
